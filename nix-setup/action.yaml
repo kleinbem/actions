@@ -59,7 +59,7 @@ runs:
     # lost log output on big closures. no-link: a choice of action, nothing to wait on.
     - name: Free disk space
       if: inputs.free-disk-space == 'true'
-      uses: endersonmenezes/free-disk-space@8b8cd4e2277836962939a8f3b4ea0ee4bc006156 # v4.0.1
+      uses: endersonmenezes/free-disk-space@24d3e2af1fe79ccdde8844605337a8835e20d012 # v4.1.0
       with:
         remove_android: 'true'
         remove_dotnet: 'true'
@@ -73,7 +73,7 @@ runs:
         rmz_version: "3.1.1"
 
     - name: Install Nix (Determinate)
-      uses: DeterminateSystems/determinate-nix-action@16f94ba7aae399b9f9077c254b6719ec6de7e3e3 # v3.24.2
+      uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a # v3.24.3
       with:
         github-token: ${{ inputs.github-token }}
         # Determinate's daemon owns /etc/nix/nix.conf, so settings appended
