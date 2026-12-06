@@ -173,7 +173,8 @@ cr_review_run() {
   echo "Risky paths touched without cr-review label:"
   printf '  %s\n' "${risky[@]}"
   if [ -n "${LINT_STEWARD_TOKEN:-}" ] && command -v curl >/dev/null; then
-    if curl -fsS --max-time 10 -X POST "${LINT_STEWARD_URL%/}/api/v1/reviews" \
+    local steward_url=${LINT_STEWARD_URL:-https://steward.kleinbem.dev}
+    if curl -fsS --max-time 10 -X POST "${steward_url%/}/api/v1/reviews" \
       -H "Authorization: Bearer $LINT_STEWARD_TOKEN" \
       -H 'Content-Type: application/json' \
       -d "{\"repo\":\"$GITHUB_REPOSITORY\",\"pr\":$LINT_PR}" >/dev/null; then
