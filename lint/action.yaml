@@ -10,6 +10,14 @@ inputs:
     description: 'Space-separated checks to skip. Say why next to it in the caller.'
     required: false
     default: ''
+  steward-token:
+    description: 'Optional Bearer token for coderabbit-steward to queue risky PRs without blocking.'
+    required: false
+    default: ''
+  steward-url:
+    description: 'coderabbit-steward base URL.'
+    required: false
+    default: 'https://steward.kleinbem.dev'
 
 runs:
   using: 'composite'
@@ -58,6 +66,8 @@ runs:
         LINT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         LINT_PRIVATE: ${{ github.event.repository.private }}
         LINT_PR_BOT: ${{ github.event.pull_request.user.type == 'Bot' }}
+        LINT_STEWARD_TOKEN: ${{ inputs.steward-token }}
+        LINT_STEWARD_URL: ${{ inputs.steward-url }}
         GH_TOKEN: ${{ inputs.github-token }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
