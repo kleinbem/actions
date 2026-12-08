@@ -71,10 +71,27 @@ fi
 # The Clippy of Nix: deadnix finds unused bindings and arguments, statix
 # anti-patterns. statix walks the tree itself, so a repo's statix.toml
 # `ignore` applies (it doesn't for files named one by one); in CI the
-# checkout holds only tracked files.
+# checkout holds only tracked files. A repo's .deadnixignore lists files
+# deadnix skips, one path per line: generated files it can't keep clean.
 mapfile -t nixs < <(match '\.nix$')
 if [ ${#nixs[@]} -gt 0 ]; then
-  check deadnix deadnix --fail "${nixs[@]}"
+  dnixs=("${nixs[@]}")
+  if [ -f .deadnixignore ]; then
+    # Tolerate CRLF, stray whitespace and a leading ./ in the entries. An
+    # unreadable file checks everything rather than nothing.
+    if ign=$(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's|^\./||' .deadnixignore); then
+      ign=$(grep -vE '^(#|$)' <<<"$ign")
+      [ -n "$ign" ] && mapfile -t dnixs < <(printf '%s\n' "${nixs[@]}" | grep -vxF -f <(printf '%s\n' "$ign"))
+    else
+      echo "::warning::can't read .deadnixignore: deadnix checks every file"
+    fi
+  fi
+  if [ ${#dnixs[@]} -gt 0 ]; then
+    check deadnix deadnix --fail "${dnixs[@]}"
+  else
+    echo "::notice::deadnix skipped: every .nix file is in .deadnixignore"
+  fi
   check statix statix check .
 fi
 
