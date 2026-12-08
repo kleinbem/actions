@@ -147,7 +147,21 @@ runs:
         # No `|| true`: without the mesh, pushes 413 on >100 MiB NARs through
         # Cloudflare and reads fail outright. Fail loud here instead.
         sudo systemctl start netbird
-        sudo netbird up --setup-key "$NETBIRD_SETUP_KEY"
+        # `netbird up` sometimes hits DeadlineExceeded while the daemon is
+        # still reaching management; a restarted daemon usually joins next try.
+        for attempt in 1 2 3; do
+          if sudo netbird up --setup-key "$NETBIRD_SETUP_KEY"; then
+            break
+          fi
+          if [ "$attempt" = 3 ]; then
+            echo "::error::netbird up failed 3 times"
+            exit 1
+          fi
+          echo "::warning::netbird up failed (attempt $attempt), restarting the daemon"
+          sudo netbird down 2>/dev/null || true
+          sudo systemctl restart netbird
+          sleep $((attempt * 10))
+        done
 
     - name: Route the cache over NetBird (fail-closed)
       if: steps.attic-on.outputs.enabled == 'true'
