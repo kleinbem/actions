@@ -77,10 +77,15 @@ mapfile -t nixs < <(match '\.nix$')
 if [ ${#nixs[@]} -gt 0 ]; then
   dnixs=("${nixs[@]}")
   if [ -f .deadnixignore ]; then
-    # Tolerate CRLF, stray whitespace and a leading ./ in the entries.
-    mapfile -t dnixs < <(printf '%s\n' "${nixs[@]}" |
-      grep -vxF -f <(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
-        -e 's|^\./||' .deadnixignore | grep -vE '^(#|$)') || true)
+    # Tolerate CRLF, stray whitespace and a leading ./ in the entries. An
+    # unreadable file checks everything rather than nothing.
+    if ign=$(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's|^\./||' .deadnixignore); then
+      ign=$(grep -vE '^(#|$)' <<<"$ign")
+      [ -n "$ign" ] && mapfile -t dnixs < <(printf '%s\n' "${nixs[@]}" | grep -vxF -f <(printf '%s\n' "$ign"))
+    else
+      echo "::warning::can't read .deadnixignore: deadnix checks every file"
+    fi
   fi
   if [ ${#dnixs[@]} -gt 0 ]; then
     check deadnix deadnix --fail "${dnixs[@]}"
