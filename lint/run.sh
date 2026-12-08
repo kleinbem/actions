@@ -77,10 +77,16 @@ mapfile -t nixs < <(match '\.nix$')
 if [ ${#nixs[@]} -gt 0 ]; then
   dnixs=("${nixs[@]}")
   if [ -f .deadnixignore ]; then
+    # Tolerate CRLF, stray whitespace and a leading ./ in the entries.
     mapfile -t dnixs < <(printf '%s\n' "${nixs[@]}" |
-      grep -vxF -f <(grep -vE '^[[:space:]]*(#|$)' .deadnixignore) || true)
+      grep -vxF -f <(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's|^\./||' .deadnixignore | grep -vE '^(#|$)') || true)
   fi
-  [ ${#dnixs[@]} -gt 0 ] && check deadnix deadnix --fail "${dnixs[@]}"
+  if [ ${#dnixs[@]} -gt 0 ]; then
+    check deadnix deadnix --fail "${dnixs[@]}"
+  else
+    echo "::notice::deadnix skipped: every .nix file is in .deadnixignore"
+  fi
   check statix statix check .
 fi
 
