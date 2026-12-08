@@ -71,10 +71,16 @@ fi
 # The Clippy of Nix: deadnix finds unused bindings and arguments, statix
 # anti-patterns. statix walks the tree itself, so a repo's statix.toml
 # `ignore` applies (it doesn't for files named one by one); in CI the
-# checkout holds only tracked files.
+# checkout holds only tracked files. A repo's .deadnixignore lists files
+# deadnix skips, one path per line: generated files it can't keep clean.
 mapfile -t nixs < <(match '\.nix$')
 if [ ${#nixs[@]} -gt 0 ]; then
-  check deadnix deadnix --fail "${nixs[@]}"
+  dnixs=("${nixs[@]}")
+  if [ -f .deadnixignore ]; then
+    mapfile -t dnixs < <(printf '%s\n' "${nixs[@]}" |
+      grep -vxF -f <(grep -vE '^[[:space:]]*(#|$)' .deadnixignore) || true)
+  fi
+  [ ${#dnixs[@]} -gt 0 ] && check deadnix deadnix --fail "${dnixs[@]}"
   check statix statix check .
 fi
 
