@@ -106,10 +106,9 @@ fi
 # --- Python ---
 mapfile -t pys < <(match '\.py$')
 if [ ${#pys[@]} -gt 0 ]; then
-  # Fixed rule set, not the repo's own (that stays the repo's pre-commit).
-  # S101 assert, S603/S607 subprocess with an argument list: not injection.
-  check ruff ruff check --no-cache --isolated --select E4,E7,E9,F,S \
-    --ignore S101,S603,S607 "${pys[@]}"
+  # The fleet's rule set, not the repo's own; only the Python version comes
+  # from the repo's pyproject.toml. The script holds both.
+  check ruff python3 "$cfg/ruff-check.py" "${pys[@]}"
 fi
 
 # --- Markdown ---

@@ -171,7 +171,7 @@ jobs:
 | deadnix | `*.nix` | unused bindings, arguments and imports; paths in a repo's `.deadnixignore` are skipped |
 | statix | `*.nix` | Nix anti-patterns; a repo's `statix.toml` applies |
 | yamllint | YAML | correctness rules only |
-| ruff | Python | `E4,E7,E9,F,S` minus `S101,S603,S607`, ignoring the repo's own rule set |
+| ruff | Python | `E4,E7,E9,F,S` minus `S101,S603,S607` (and `S310` in tests), ignoring the repo's own rule set; the Python version comes from the nearest `pyproject.toml` (`tool.ruff.target-version`, else `requires-python`) |
 | markdownlint | Markdown | broken links, anchors and tables only |
 | hadolint | Dockerfiles | |
 | tofu, tflint, trivy | `*.tf` | fmt + validate per directory; trivy HIGH and CRITICAL |

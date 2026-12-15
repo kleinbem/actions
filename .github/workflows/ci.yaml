@@ -42,6 +42,12 @@ jobs:
           persist-credentials: false
       - uses: ./nix-setup
       - uses: ./lint
+      # Against the ruff the action ships: the tests depend on what it accepts.
+      - name: ruff-check unit tests
+        run: |
+          set -euo pipefail
+          tools=$(nix build --no-link --print-out-paths "path:$PWD/lint")
+          PATH="$tools/bin:$PATH" python3 -m unittest discover -s lint -v
 
   lock-pr:
     runs-on: ubuntu-latest
