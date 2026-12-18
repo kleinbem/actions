@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -42,8 +43,8 @@ jobs:
           persist-credentials: false
       - uses: ./nix-setup
       - uses: ./lint
-      # Against the ruff the action ships: the tests depend on what it accepts.
-      - name: ruff-check unit tests
+      # Against the tools the action ships: ruff-check tests run the real ruff.
+      - name: lint unit tests
         run: |
           set -euo pipefail
           tools=$(nix build --no-link --print-out-paths "path:$PWD/lint")
