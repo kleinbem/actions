@@ -146,6 +146,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 permissions: {}
 jobs:
   fleet-lint:
@@ -164,6 +165,7 @@ jobs:
 | Check | Runs when the repo has | Notes |
 |---|---|---|
 | gitleaks | always | PR and push: the new commits; otherwise the tree |
+| closing-keywords | always | fails PRs whose title, body, or commits put a GitHub closing keyword (`fix`, `fixes`, `closes`, `resolves`, … — including inside `"Upstream fix: …"`) before an external `owner/repo#N` or issue/PR URL; warns on push |
 | actionlint | workflows | with shellcheck on `run:` blocks |
 | action-shellcheck | composite `action.yaml` | actionlint doesn't read them |
 | zizmor | workflows, actions, `dependabot.yml` | fails on medium and up |

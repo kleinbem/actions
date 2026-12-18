@@ -39,6 +39,9 @@ gitleaks_run() {
 }
 check gitleaks gitleaks_run
 
+# --- external closing keywords ---
+check closing-keywords python3 "$cfg/closing-keywords.py"
+
 # --- GitHub Actions ---
 mapfile -t wfs < <(match '^\.github/workflows/[^/]+\.ya?ml$')
 mapfile -t acts < <(match '(^|/)action\.ya?ml$')
