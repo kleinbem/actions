@@ -8,9 +8,10 @@ GitHub automatically closes the external issue or PR if the merging user has
 triage rights there.
 
 On pull requests (`LINT_PR` set), any external closing keyword in the PR title,
-PR body, or `LINT_BASE..LINT_HEAD` commit messages fails the check. On pushes
-without `LINT_PR`, commit-range matches emit `::warning::` so an already-landed
-merge commit surfaces visibly without wedging the default branch.
+PR body, or `LINT_BASE..LINT_HEAD` commit messages (or unreadable PR/commit
+inputs) fails the check. On pushes without `LINT_PR`, commit-range matches emit
+`::warning::` so an already-landed merge commit surfaces visibly without wedging
+the default branch.
 """
 import json
 import os
@@ -22,40 +23,48 @@ from dataclasses import dataclass
 from pathlib import Path
 
 KEYWORDS = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+_OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_REPO_PATH = rf"{_OWNER}/[A-Za-z0-9_.-]+"
+_MD_TITLE = r'(?:\s+(?:"[^"\n]*"|\'[^\'\n]*\'|\([^)\n]*\)))?'
 
 _MD_REF = (
-    r"\[[^\]\n]+\]\("
-    r"https?://github\.com/(?P<md_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
-    r"/(?:issues|pull)/(?P<md_num>\d+)\b[^)\s]*\)"
+    r"\[[^\]\n]+\]\(\s*(?:"
+    rf"<https?://github\.com/(?P<md_ang_repo>{_REPO_PATH})/(?:issues|pull)/(?P<md_ang_num>\d+)\b[^>\s]*>"
+    rf"|https?://github\.com/(?P<md_repo>{_REPO_PATH})/(?:issues|pull)/(?P<md_num>\d+)\b[^)\s]*"
+    rf"){_MD_TITLE}\s*\)"
 )
 _URL_REF = (
-    r"https?://github\.com/(?P<url_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
-    r"/(?:issues|pull)/(?P<url_num>\d+)\b(?:[/?#][^\s,)]*)?"
+    r"(?:"
+    rf"<https?://github\.com/(?P<auto_repo>{_REPO_PATH})/(?:issues|pull)/(?P<auto_num>\d+)\b[^>\s]*>"
+    rf"|https?://github\.com/(?P<url_repo>{_REPO_PATH})/(?:issues|pull)/(?P<url_num>\d+)\b(?:[/?#][^\s,)>]*)?"
+    r")"
 )
-_SHORT_REF = (
-    r"(?<![A-Za-z0-9_./-])"
-    r"(?P<short_repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<short_num>\d+)\b"
-)
+_SHORT_REF = rf"(?<![A-Za-z0-9_./-])(?P<short_repo>{_REPO_PATH})#(?P<short_num>\d+)\b"
 _LOCAL_REF = r"(?:(?<![A-Za-z0-9_./-])#\d+\b|\bGH-\d+\b)"
 
 _ANY_REF_NO_GROUPS = (
-    r"(?:"
-    r"\[[^\]\n]+\]\(https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+\b[^)\s]*\)"
-    r"|https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+\b(?:[/?#][^\s,)]*)?"
-    r"|(?<![A-Za-z0-9_./-])[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+\b"
+    r"[*_~]*(?:"
+    rf"\[[^\]\n]+\]\(\s*(?:<https?://github\.com/{_REPO_PATH}/(?:issues|pull)/\d+\b[^>\s]*>|https?://github\.com/{_REPO_PATH}/(?:issues|pull)/\d+\b[^)\s]*){_MD_TITLE}\s*\)"
+    rf"|<https?://github\.com/{_REPO_PATH}/(?:issues|pull)/\d+\b[^>\s]*>"
+    rf"|https?://github\.com/{_REPO_PATH}/(?:issues|pull)/\d+\b(?:[/?#][^\s,)>]*)?"
+    rf"|(?<![A-Za-z0-9_./-]){_REPO_PATH}#\d+\b"
     r"|(?<![A-Za-z0-9_./-])#\d+\b"
     r"|\bGH-\d+\b"
-    r")"
+    r")[*_~]*"
 )
 
+IGNORED_MARKDOWN_RE = re.compile(
+    r"<!--[\s\S]*?-->|```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`"
+)
 REF_RE = re.compile(f"{_MD_REF}|{_URL_REF}|{_SHORT_REF}|{_LOCAL_REF}", re.IGNORECASE)
 CLAUSE_RE = re.compile(
-    rf"(?<![A-Za-z0-9_-])(?P<keyword>{KEYWORDS})(?:\s*:\s*|\s+)"
+    rf"(?<![A-Za-z0-9-])(?<![A-Za-z0-9]_)(?P<keyword>{KEYWORDS})(?:[*_~]*\s*:[*_~\s]*|[*_~]*\s+[*_~]*)"
     rf"(?P<refs>{_ANY_REF_NO_GROUPS}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_ANY_REF_NO_GROUPS})*)",
     re.IGNORECASE,
 )
 REMOTE_RE = re.compile(
-    r"github\.com[:/]+(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+    r"(?:ssh\.)?github\.com(?::\d+)?[:/]+(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
+    re.IGNORECASE,
 )
 
 
@@ -67,6 +76,11 @@ class Finding:
     keyword: str
     target: str
     snippet: str
+
+
+def escape_workflow_message(message: str) -> str:
+    """Escape `%`, CR, and LF so untrusted text cannot inject Actions commands."""
+    return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def normalize_repo(repo: str) -> str:
@@ -85,18 +99,23 @@ def find_external_closes(
 ) -> list[Finding]:
     """Return all closing-keyword references in `text` targeting another repo."""
     allowed = {normalize_repo(current_repo)} if current_repo else set()
+    scrubbed = IGNORED_MARKDOWN_RE.sub(" ", text)
     findings: list[Finding] = []
-    for clause in CLAUSE_RE.finditer(text):
+    for clause in CLAUSE_RE.finditer(scrubbed):
         keyword = clause.group("keyword")
         snippet = " ".join(clause.group(0).split())
         for ref in REF_RE.finditer(clause.group("refs")):
             raw_repo = (
-                ref.group("md_repo")
+                ref.group("md_ang_repo")
+                or ref.group("md_repo")
+                or ref.group("auto_repo")
                 or ref.group("url_repo")
                 or ref.group("short_repo")
             )
             num = (
-                ref.group("md_num")
+                ref.group("md_ang_num")
+                or ref.group("md_num")
+                or ref.group("auto_num")
                 or ref.group("url_num")
                 or ref.group("short_num")
             )
@@ -186,8 +205,15 @@ def read_pr_from_event(event_path: Path) -> tuple[str, str, str | None] | None:
     )
 
 
-def read_commits(base: str, head: str, *, cwd: Path | None = None) -> list[tuple[str, str]]:
-    """Return `(short_sha, full_message)` for commits in `base..head`."""
+def read_commits(
+    base: str,
+    head: str,
+    *,
+    cwd: Path | None = None,
+) -> list[tuple[str, str]] | None:
+    """Return `(short_sha, full_message)` for commits in `base..head`, or `None` on failure."""
+    if base.startswith("-") or head.startswith("-"):
+        return None
     try:
         proc = subprocess.run(
             ["git", "log", "--format=%h%x1f%B%x00", f"{base}..{head}"],
@@ -197,9 +223,9 @@ def read_commits(base: str, head: str, *, cwd: Path | None = None) -> list[tuple
             check=False,
         )
     except OSError:
-        return []
+        return None
     if proc.returncode != 0:
-        return []
+        return None
     commits: list[tuple[str, str]] = []
     for entry in proc.stdout.split("\x00"):
         record = entry.strip()
@@ -211,16 +237,17 @@ def read_commits(base: str, head: str, *, cwd: Path | None = None) -> list[tuple
 
 
 def emit(findings: Iterable[Finding], *, level: str) -> int:
-    """Print GitHub workflow annotations for `findings` and return their count."""
+    """Print escaped GitHub workflow annotations for `findings` and return their count."""
     count = 0
     for item in findings:
         count += 1
-        print(
-            f"::{level}::{item.source} uses closing keyword '{item.keyword}' before "
+        msg = (
+            f"{item.source} uses closing keyword '{item.keyword}' before "
             f"external reference '{item.target}' ({item.snippet!r}). GitHub auto-closes "
             f"external issues/PRs on default-branch merge; write 'upstream: {item.target}' "
             f"or 'tracking: {item.target}' instead."
         )
+        print(f"::{level}::{escape_workflow_message(msg)}")
     return count
 
 
@@ -245,6 +272,7 @@ def run(env: Mapping[str, str], *, cwd: Path | None = None) -> int:
 
     findings: list[Finding] = []
     checked: list[str] = []
+    input_error = False
 
     if pr_number:
         pr_text: tuple[str, str] | None = None
@@ -253,7 +281,11 @@ def run(env: Mapping[str, str], *, cwd: Path | None = None) -> int:
             pr_text = read_pr_from_api(repo, pr_number, token)
         if pr_text is None and event_pr is not None:
             pr_text = (event_pr[0], event_pr[1])
-        if pr_text is not None:
+        if pr_text is None:
+            msg = f"closing-keywords: could not read PR #{pr_number} title/body"
+            print(f"::error::{escape_workflow_message(msg)}")
+            input_error = True
+        else:
             title, body = pr_text
             checked.append(f"PR #{pr_number}")
             findings.extend(
@@ -262,16 +294,26 @@ def run(env: Mapping[str, str], *, cwd: Path | None = None) -> int:
             findings.extend(
                 find_external_closes(body, source=f"PR #{pr_number} body", current_repo=repo)
             )
-        else:
-            print(f"::warning::closing-keywords: could not read PR #{pr_number} title/body")
 
     if base and head:
         commits = read_commits(base, head, cwd=cwd)
-        checked.append(f"{len(commits)} commit(s)")
-        for sha, message in commits:
-            findings.extend(
-                find_external_closes(message, source=f"commit {sha}", current_repo=repo)
-            )
+        if commits is None:
+            level = "error" if pr_number else "warning"
+            msg = f"closing-keywords: could not read git commit range {base}..{head}"
+            print(f"::{level}::{escape_workflow_message(msg)}")
+            if pr_number:
+                input_error = True
+        else:
+            checked.append(f"{len(commits)} commit(s)")
+            for sha, message in commits:
+                findings.extend(
+                    find_external_closes(message, source=f"commit {sha}", current_repo=repo)
+                )
+
+    if input_error:
+        if findings:
+            emit(findings, level="error")
+        return 1
 
     if not checked:
         print("closing-keywords: no PR metadata or commit range in environment")

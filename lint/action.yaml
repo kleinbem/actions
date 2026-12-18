@@ -22,7 +22,7 @@ inputs:
 runs:
   using: 'composite'
   steps:
-    - name: Commit range for gitleaks
+    - name: Commit range
       id: range
       shell: bash
       env:
@@ -35,7 +35,7 @@ runs:
       run: |
         set -euo pipefail
         base='' head=''
-        if [[ " $SKIP " == *" gitleaks "* ]]; then
+        if [[ " $SKIP " == *" gitleaks "* ]] && [[ " $SKIP " == *" closing-keywords "* ]]; then
           { echo "base="; echo "head="; } >> "$GITHUB_OUTPUT"
           exit 0
         fi

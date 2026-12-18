@@ -11,6 +11,7 @@ from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent / "config" / "closing-keywords.py"
 spec = importlib.util.spec_from_file_location("closing_keywords", SCRIPT)
+assert spec is not None and spec.loader is not None
 closing_keywords = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(closing_keywords)
 
@@ -51,11 +52,27 @@ class Parsing(unittest.TestCase):
             ("Closes: NixOS/nixpkgs#11", ["NixOS/nixpkgs#11"]),
             ("CLOSED NixOS/nixpkgs#12", ["NixOS/nixpkgs#12"]),
             ("fix:NixOS/nixpkgs#13", ["NixOS/nixpkgs#13"]),
+            ("**Fixes:** NixOS/nixpkgs#14", ["NixOS/nixpkgs#14"]),
+            ("**Fixes**: **NixOS/nixpkgs#15**", ["NixOS/nixpkgs#15"]),
+            ("_Fixes_ *NixOS/nixpkgs#16*", ["NixOS/nixpkgs#16"]),
+            ("Fixes <https://github.com/NixOS/nixpkgs/pull/603855>", ["NixOS/nixpkgs#603855"]),
             ("fixes https://github.com/NixOS/nixpkgs/pull/603855", ["NixOS/nixpkgs#603855"]),
             ("Fixed https://github.com/NixOS/nixpkgs/issues/99#issuecomment-1", ["NixOS/nixpkgs#99"]),
             (
                 "Resolves [NixOS/nixpkgs#603855](https://github.com/NixOS/nixpkgs/pull/603855)",
                 ["NixOS/nixpkgs#603855"],
+            ),
+            (
+                'Fixes [upstream](https://github.com/other/repo/issues/1 "issue title")',
+                ["other/repo#1"],
+            ),
+            (
+                "Fixes [upstream](<https://github.com/other/repo/issues/2>)",
+                ["other/repo#2"],
+            ),
+            (
+                'Fixes [upstream](<https://github.com/other/repo/pull/3> "PR title")',
+                ["other/repo#3"],
             ),
             ("resolved: owner/other.repo#7", ["owner/other.repo#7"]),
             ("(fixes NixOS/nixpkgs#603855)", ["NixOS/nixpkgs#603855"]),
@@ -64,12 +81,16 @@ class Parsing(unittest.TestCase):
                 "Fixes #42, NixOS/nixpkgs#603855, and block/buzz#100",
                 ["NixOS/nixpkgs#603855", "block/buzz#100"],
             ),
+            (
+                "Fixes **#42** AND **NixOS/nixpkgs#603855**",
+                ["NixOS/nixpkgs#603855"],
+            ),
         ]
         for text, want in cases:
             with self.subTest(text=text):
                 self.assertEqual(self.find(text), want)
 
-    def test_allows_safe_prefixes_same_repo_and_non_closing_prose(self):
+    def test_allows_safe_prefixes_same_repo_code_spans_and_non_closing_prose(self):
         safe = [
             "upstream: NixOS/nixpkgs#603855",
             "tracking: NixOS/nixpkgs#603855",
@@ -85,12 +106,32 @@ class Parsing(unittest.TestCase):
             "prefix: NixOS/nixpkgs#603855",
             "bugfix: NixOS/nixpkgs#603855",
             "auto-close: NixOS/nixpkgs#603855",
+            "auto_close: NixOS/nixpkgs#603855",
             "Closing NixOS/nixpkgs#603855 is handled upstream",
             "fixes https://example.org/docs/guide#13",
+            "fix ./script.sh#1 and ../dir#2 and example.com/page#3",
+            "Avoid `Upstream fix: NixOS/nixpkgs#603855` in PR bodies.",
+            "```markdown\nFixes NixOS/nixpkgs#603855\n```",
+            "<!-- Fixes NixOS/nixpkgs#603855 -->",
         ]
         for text in safe:
             with self.subTest(text=text):
                 self.assertEqual(self.find(text), [])
+
+    def test_escapes_workflow_command_injection_characters(self):
+        finding = closing_keywords.Finding(
+            source="PR #1 body",
+            keyword="fixes",
+            target="org/repo#1",
+            snippet="fixes https://github.com/org/repo/issues/1#%0A::notice::injected\r\nnext",
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            closing_keywords.emit([finding], level="error")
+        line = out.getvalue()
+        self.assertIn("%250A::notice::injected", line)
+        self.assertNotIn("\r", line)
+        self.assertEqual(line.count("\n"), 1)
 
 
 class Runner(unittest.TestCase):
@@ -101,7 +142,7 @@ class Runner(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
-        self.git("remote", "add", "origin", "https://github.com/kleinbem/nix-detour-fleet.git")
+        self.git("remote", "add", "origin", "ssh://git@github.com:22/kleinbem/nix-detour-fleet.git")
         (self.root / "a.txt").write_text("base\n", encoding="utf-8")
         self.git("add", "a.txt")
         self.git("commit", "-q", "-m", "initial")
@@ -178,9 +219,42 @@ class Runner(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("::error::commit ", output)
 
+    def test_pr_fails_closed_when_metadata_or_commit_range_is_unavailable(self):
+        head = self.commit("clean")
+        rc_missing_pr, out_pr = self.run_check(
+            {
+                "LINT_PR": "40",
+                "LINT_BASE": self.base,
+                "LINT_HEAD": head,
+            }
+        )
+        self.assertEqual(rc_missing_pr, 1)
+        self.assertIn("::error::closing-keywords: could not read PR #40", out_pr)
+
+        event = self.write_event("clean", "upstream: NixOS/nixpkgs#603855")
+        rc_bad_range, out_range = self.run_check(
+            {
+                "LINT_PR": "40",
+                "LINT_BASE": "deadbeef" * 5,
+                "LINT_HEAD": head,
+                "GITHUB_EVENT_PATH": str(event),
+            }
+        )
+        self.assertEqual(rc_bad_range, 1)
+        self.assertIn("::error::closing-keywords: could not read git commit range", out_range)
+
+        rc_flag_base, _ = self.run_check(
+            {
+                "LINT_PR": "40",
+                "LINT_BASE": "--all",
+                "LINT_HEAD": head,
+                "GITHUB_EVENT_PATH": str(event),
+            }
+        )
+        self.assertEqual(rc_flag_base, 1)
+
     def test_live_api_override_sees_edited_pr_body_on_rerun(self):
         head = self.commit("hold metadata-cleaner\n\nupstream: NixOS/nixpkgs#603855")
-        # Stale event payload from `opened` had the bad keyword, then user fixed via `gh pr edit`.
         event = self.write_event("hold metadata-cleaner", "Upstream fix: NixOS/nixpkgs#603855")
         with mock.patch.object(
             closing_keywords,
@@ -211,18 +285,29 @@ class Runner(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("::warning::commit ", output)
 
-    def test_clean_pr_passes(self):
-        head = self.commit("hold metadata-cleaner\n\nupstream: NixOS/nixpkgs#603855\nFixes #39")
-        event = self.write_event(
-            "hold metadata-cleaner",
-            "Tracked upstream: NixOS/nixpkgs#603855. Closes #39.",
+    def test_clean_pr_passes_using_ssh_port_origin_fallback(self):
+        head = self.commit(
+            "hold metadata-cleaner\n\nupstream: NixOS/nixpkgs#603855\nFixes kleinbem/nix-detour-fleet#39"
+        )
+        event_path = self.root / "event-no-repo.json"
+        event_path.write_text(
+            json.dumps(
+                {
+                    "pull_request": {
+                        "number": 40,
+                        "title": "hold metadata-cleaner",
+                        "body": "Tracked upstream: NixOS/nixpkgs#603855. Closes kleinbem/nix-detour-fleet#39.",
+                    }
+                }
+            ),
+            encoding="utf-8",
         )
         rc, output = self.run_check(
             {
                 "LINT_PR": "40",
                 "LINT_BASE": self.base,
                 "LINT_HEAD": head,
-                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_EVENT_PATH": str(event_path),
             }
         )
         self.assertEqual(rc, 0, output)
