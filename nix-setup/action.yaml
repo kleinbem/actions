@@ -70,7 +70,9 @@ runs:
         remove_packages_one_command: 'true'
         remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle /usr/lib/jvm /home/runner/.rust /usr/local/.ghcup"
         rm_cmd: "rmz"
-        rmz_version: "3.1.1"
+        # The action's default rmz, whose checksum it pins. strict: a failed
+        # rmz setup fails the job instead of silently freeing nothing.
+        strict: 'true'
 
     - name: Install Nix (Determinate)
       uses: DeterminateSystems/determinate-nix-action@d807decd753207f0fad037e6bef17ded35c92b04 # v3.24.5
