@@ -124,6 +124,12 @@ if [ ${#mds[@]} -gt 0 ]; then
   check markdownlint markdownlint-cli2 "${mcfg[@]}" "${mds[@]}"
 fi
 
+# --- Doc path references ---
+mapfile -t agent_docs < <(match '^(AGENTS\.md|docs/.*\.md)$')
+if [ ${#agent_docs[@]} -gt 0 ]; then
+  check doc-paths python3 "$cfg/doc-paths.py" "${agent_docs[@]}"
+fi
+
 # --- Dockerfiles ---
 mapfile -t dockers < <(match '(^|/)(Dockerfile|Containerfile)[^/]*$|\.dockerfile$')
 if [ ${#dockers[@]} -gt 0 ]; then

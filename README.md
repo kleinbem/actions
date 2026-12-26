@@ -175,6 +175,7 @@ jobs:
 | yamllint | YAML | correctness rules only |
 | ruff | Python | `E4,E7,E9,F,S` minus `S101,S603,S607` (and `S310` in tests), ignoring the repo's own rule set; the Python version comes from the nearest `pyproject.toml` (`tool.ruff.target-version`, else `requires-python`) |
 | markdownlint | Markdown | broken links, anchors and tables only |
+| doc-paths | `AGENTS.md`, `docs/**/*.md` | verifies relative Markdown links across `AGENTS.md` and `docs/**/*.md`, plus backticked repo-local paths in `AGENTS.md` / `docs/architecture.md`; gitignored outputs and `.doc-pathsignore` entries are skipped |
 | hadolint | Dockerfiles | |
 | tofu, tflint, trivy | `*.tf` | fmt + validate per directory; trivy HIGH and CRITICAL |
 | dependabot-coverage | always | each workflow dir, composite action using `uses:`, manifest (npm, cargo, gomod, pip/uv, docker, compose, OpenTofu root, …) needs a `dependabot.yml` entry for its directory |
