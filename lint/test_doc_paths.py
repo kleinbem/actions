@@ -224,6 +224,29 @@ class DocPathsTest(unittest.TestCase):
                 "docs/a%3Ab%2Cc%25d.md",
             )
 
+    def test_gitignore_dir_rule_leading_slash_ignore_parens_and_dot_slash_cli(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(
+                root,
+                {
+                    ".gitignore": "src/generated/\n",
+                    ".doc-pathsignore": "/src/ephemeral/\n/\n",
+                    "AGENTS.md": (
+                        "Dir ref `src/generated/` and ignored `src/ephemeral/out.rs`.\n"
+                        "Link with parens: [Design](docs/design_(v2).md).\n"
+                    ),
+                    "docs/design_(v2).md": "# Design v2\n",
+                    "src/main.rs": "fn main() {}\n",
+                },
+            )
+            self.assertEqual(doc_paths.run(root, doc_files=["./AGENTS.md"]), 0)
+            # Verify `./AGENTS.md` still runs backtick checks (not silently skipped).
+            (root / "AGENTS.md").write_text("Stale `src/missing.rs`.\n", encoding="utf-8")
+            self.assertEqual(doc_paths.run(root, doc_files=["./AGENTS.md"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

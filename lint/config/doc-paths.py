@@ -24,10 +24,11 @@ import urllib.parse
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
-MD_LINK_RE = re.compile(r"(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)")
+MD_LINK_RE = re.compile(r"(?<!!)\[[^\]\n]+\]\(((?:[^()\n]|\([^()\n]*\))+)\)")
 INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
 
 # Backticked token that looks like a clean multi-segment relative path
@@ -50,7 +51,7 @@ class StalePath:
     line: int
     raw: str
     resolved: str
-    kind: str  # "link" or "backtick"
+    kind: Literal["link", "backtick"]
 
 
 def escape_workflow_message(message: str) -> str:
@@ -82,7 +83,7 @@ def list_tracked_files(cwd: Path) -> list[str] | None:
 
 def find_gitignored(cwd: Path, candidates: Iterable[str]) -> set[str]:
     """Return the subset of `candidates` matched by `.gitignore` via `git check-ignore`."""
-    unique = sorted({c.strip("/") for c in candidates if c.strip("/")})
+    unique = sorted({c.lstrip("/") for c in candidates if c.strip("/")})
     if not unique:
         return set()
     try:
@@ -135,7 +136,9 @@ def load_ignore_rules(cwd: Path) -> tuple[set[str], tuple[str, ...]]:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        line = line.removeprefix("./")
+        line = line.removeprefix("./").lstrip("/")
+        if not line:
+            continue
         if line.endswith("/"):
             prefixes.append(line)
             exact.add(line.rstrip("/"))
@@ -234,7 +237,7 @@ def check_doc(
     """Scan a single Markdown document for stale repo-local links and backticked paths."""
     findings: list[StalePath] = []
     doc_dir = posixpath.dirname(doc_path)
-    check_backticks = doc_path in BACKTICK_CHECK_DOCS
+    check_backticks = posixpath.normpath(doc_path) in BACKTICK_CHECK_DOCS
 
     for lineno, line in strip_fenced_and_comment_lines(text):
         # 1. Relative Markdown links (checked in AGENTS.md and all docs/**/*.md)
@@ -345,7 +348,11 @@ def run(cwd: Path | None = None, *, doc_files: Sequence[str] | None = None) -> i
         )
 
     # Gitignored build/output paths referenced in backticks are not stale tracked paths.
-    backtick_candidates = [f.resolved for f in raw_findings if f.kind == "backtick"]
+    backtick_candidates = [
+        f"{f.resolved}/" if f.raw.endswith("/") else f.resolved
+        for f in raw_findings
+        if f.kind == "backtick"
+    ]
     gitignored = find_gitignored(root, backtick_candidates)
     all_findings = [
         f
