@@ -20,6 +20,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import urllib.parse
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +28,7 @@ from pathlib import Path
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
 MD_LINK_RE = re.compile(r"(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)")
-BACKTICK_RE = re.compile(r"`([^`\n]+)`")
+INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
 
 # Backticked token that looks like a clean multi-segment relative path
 # (no whitespace, scheme, or placeholder characters).
@@ -55,6 +56,11 @@ class StalePath:
 def escape_workflow_message(message: str) -> str:
     """Escape `%`, CR, and LF so untrusted text cannot inject Actions commands."""
     return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def escape_workflow_property(value: str) -> str:
+    """Escape `%`, CR, LF, `:`, and `,` for GitHub Actions command properties."""
+    return escape_workflow_message(value).replace(":", "%3A").replace(",", "%2C")
 
 
 def list_tracked_files(cwd: Path) -> list[str] | None:
@@ -123,7 +129,7 @@ def load_ignore_rules(cwd: Path) -> tuple[set[str], tuple[str, ...]]:
     prefixes: list[str] = []
     try:
         text = ignore_file.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return set(), ()
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -152,30 +158,42 @@ def strip_fenced_and_comment_lines(text: str) -> list[tuple[int, str]]:
     def _preserve_newlines(match: re.Match[str]) -> str:
         return "\n" * match.group(0).count("\n")
 
-    without_comments = HTML_COMMENT_RE.sub(_preserve_newlines, text)
-    kept: list[tuple[int, str]] = []
+    non_fenced_lines: list[str] = []
     in_fence_char: str | None = None
     in_fence_len = 0
 
-    for lineno, line in enumerate(without_comments.splitlines(), start=1):
+    for line in text.splitlines():
         fence = FENCE_RE.match(line)
         if fence:
             marker = fence.group(1)
+            rest = line[fence.end() :]
             if in_fence_char is None:
+                if marker[0] == "`" and "`" in rest:
+                    non_fenced_lines.append(line)
+                    continue
                 in_fence_char = marker[0]
                 in_fence_len = len(marker)
+                non_fenced_lines.append("")
                 continue
             if (
                 marker[0] == in_fence_char
                 and len(marker) >= in_fence_len
-                and not line[fence.end() :].strip()
+                and not rest.strip()
             ):
                 in_fence_char = None
                 in_fence_len = 0
+                non_fenced_lines.append("")
                 continue
-        if in_fence_char is None:
-            kept.append((lineno, line))
-    return kept
+        non_fenced_lines.append("" if in_fence_char is not None else line)
+
+    without_comments = HTML_COMMENT_RE.sub(
+        _preserve_newlines, "\n".join(non_fenced_lines)
+    )
+    return [
+        (lineno, line)
+        for lineno, line in enumerate(without_comments.splitlines(), start=1)
+        if line
+    ]
 
 
 def _clean_link_target(raw: str) -> str | None:
@@ -186,7 +204,7 @@ def _clean_link_target(raw: str) -> str | None:
         target = target[1 : target.index(">")].strip()
     else:
         target = target.split()[0]
-    target = target.split("#", 1)[0].split("?", 1)[0].strip()
+    target = urllib.parse.unquote(target.split("#", 1)[0].split("?", 1)[0].strip())
     if not target:
         return None
     if EXTERNAL_SCHEME_RE.match(target):
@@ -220,7 +238,8 @@ def check_doc(
 
     for lineno, line in strip_fenced_and_comment_lines(text):
         # 1. Relative Markdown links (checked in AGENTS.md and all docs/**/*.md)
-        for match in MD_LINK_RE.finditer(line):
+        line_without_code_spans = INLINE_CODE_RE.sub("X", line)
+        for match in MD_LINK_RE.finditer(line_without_code_spans):
             raw_target = match.group(1)
             cleaned = _clean_link_target(raw_target)
             if cleaned is None:
@@ -249,8 +268,8 @@ def check_doc(
 
         # 2. Inline backticked paths rooted in a tracked top-level dir of this repo
         line_without_link_targets = MD_LINK_RE.sub(" ", line)
-        for match in BACKTICK_RE.finditer(line_without_link_targets):
-            token = match.group(1).strip()
+        for match in INLINE_CODE_RE.finditer(line_without_link_targets):
+            token = match.group(2).strip()
             if not token or not PATH_TOKEN_RE.match(token):
                 continue
             if PLACEHOLDER_RE.search(token):
@@ -337,7 +356,8 @@ def run(cwd: Path | None = None, *, doc_files: Sequence[str] | None = None) -> i
     print(f"doc-paths: checked {len(targets)} doc file(s) ({', '.join(targets)})")
     for item in all_findings:
         msg = f"{item.doc}:{item.line}: stale {item.kind} path `{item.raw}` (resolved to `{item.resolved}`)"
-        print(f"::error file={item.doc},line={item.line}::{escape_workflow_message(msg)}")
+        escaped_doc = escape_workflow_property(item.doc)
+        print(f"::error file={escaped_doc},line={item.line}::{escape_workflow_message(msg)}")
     return 1 if all_findings else 0
 
 

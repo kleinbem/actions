@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,6 @@ MODULE_PATH = Path(__file__).parent / "config" / "doc-paths.py"
 SPEC = importlib.util.spec_from_file_location("doc_paths", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 doc_paths = importlib.util.module_from_spec(SPEC)
-import sys
 
 sys.modules["doc_paths"] = doc_paths
 SPEC.loader.exec_module(doc_paths)
@@ -155,6 +155,74 @@ class DocPathsTest(unittest.TestCase):
             root = Path(tmp)
             _init_repo(root, {"src/lib.rs": "pub fn ok() {}\n"})
             self.assertEqual(doc_paths.run(root), 0)
+
+    def test_inline_code_link_syntax_and_percent_encoded_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(
+                root,
+                {
+                    "AGENTS.md": (
+                        "Document link syntax like `[label](docs/nonexistent.md)` in code.\n"
+                        "And double-backtick `` `[a](docs/nope.md)` `` is ignored too.\n"
+                        "Linked code label works: [`src/real.rs`](src/real.rs).\n"
+                        "Percent-encoded space works: [Guide](docs/my%20guide.md).\n"
+                    ),
+                    "docs/my guide.md": "# Guide\n",
+                    "src/real.rs": "fn main() {}\n",
+                },
+            )
+            self.assertEqual(doc_paths.run(root), 0)
+
+    def test_unclosed_html_comment_in_fence_and_inline_triple_backtick(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(
+                root,
+                {
+                    "AGENTS.md": (
+                        "```html\n"
+                        "<!-- unclosed comment inside fenced code\n"
+                        "```\n"
+                        "```inline``` then stale `src/gone.rs` on line 4.\n"
+                        "<!-- real comment -->\n"
+                    ),
+                    "src/real.rs": "fn main() {}\n",
+                },
+            )
+            tracked = doc_paths.list_tracked_files(root)
+            assert tracked is not None
+            files, dirs, top = doc_paths.build_repo_index(tracked)
+            findings = doc_paths.check_doc(
+                "AGENTS.md",
+                (root / "AGENTS.md").read_text(encoding="utf-8"),
+                files=files,
+                dirs=dirs,
+                top_level_dirs=top,
+                ignore_exact=set(),
+                ignore_prefixes=(),
+            )
+            self.assertEqual(
+                [(f.line, f.kind, f.resolved) for f in findings],
+                [(4, "backtick", "src/gone.rs")],
+            )
+
+    def test_non_utf8_ignore_file_and_property_escaping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(
+                root,
+                {
+                    "AGENTS.md": "Valid `src/real.rs`.\n",
+                    "src/real.rs": "fn main() {}\n",
+                },
+            )
+            (root / ".doc-pathsignore").write_bytes(b"\xff\xfeinvalid\n")
+            self.assertEqual(doc_paths.run(root), 0)
+            self.assertEqual(
+                doc_paths.escape_workflow_property("docs/a:b,c%d.md"),
+                "docs/a%3Ab%2Cc%25d.md",
+            )
 
 
 if __name__ == "__main__":
