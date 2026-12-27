@@ -1,0 +1,3 @@
+# Generated lockfiles and test fixtures excluded from code-metrics hotspots
+lint/flake.lock
+image-bump/testdata/
