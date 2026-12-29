@@ -50,7 +50,7 @@ jobs:
     steps:
       - name: Mint an App token for checkout and fetches
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.app-id }}
           private-key: ${{ secrets.app-private-key }}
@@ -61,7 +61,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
 
-      - uses: kleinbem/actions/nix-setup@f5247b1f4cfc750c0379c92b2c60abf1ef8902af # v1.11.0
+      - uses: kleinbem/actions/nix-setup@e6fb58d67f88231ccadea2062131172928107064 # v1.12.1
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           nix-path: ${{ inputs.nix-path }}
@@ -78,7 +78,7 @@ jobs:
       - name: Mint a fresh token for the PR
         id: pr-token
         if: github.ref == 'refs/heads/main'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.app-id }}
           private-key: ${{ secrets.app-private-key }}
@@ -87,6 +87,6 @@ jobs:
 
       - name: Open or update the lock PR
         if: github.ref == 'refs/heads/main'
-        uses: kleinbem/actions/lock-pr@f5247b1f4cfc750c0379c92b2c60abf1ef8902af # v1.11.0
+        uses: kleinbem/actions/lock-pr@e6fb58d67f88231ccadea2062131172928107064 # v1.12.1
         with:
           token: ${{ steps.pr-token.outputs.token }}
